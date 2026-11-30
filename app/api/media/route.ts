@@ -48,14 +48,15 @@ export async function POST(req:NextRequest){
  if(b.action==='multipart-init'){
  if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId)||!Number.isSafeInteger(b.size)||b.size<=0||b.size>4*1024**3)return reply({error:'Видео мэдээлэл буруу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
- const key='media/'+movie.data.id+'/'+randomUUID()+'.mp4';
- const response=await signedRequest('POST',key,{uploads:''},undefined,'video/mp4');
+ const ext=b.format==='mov'?'mov':'mp4';
+ const key='media/'+movie.data.id+'/'+randomUUID()+'.'+ext;
+ const response=await signedRequest('POST',key,{uploads:''},undefined,ext==='mov'?'video/quicktime':'video/mp4');
  const xml=await response.text();const uploadId=xml.match(/<UploadId>([^<]+)<\/UploadId>/)?.[1];
  if(!response.ok||!uploadId)return reply({error:'R2 multipart эхлүүлэх алдаа: HTTP '+response.status+' '+(xml.match(/<Code>([^<]+)<\/Code>/)?.[1]||'')},502);
  return reply({key,uploadId,partSize:8*1024*1024});
  }
  const key=typeof b.key==='string'?b.key:'',uploadId=typeof b.uploadId==='string'?b.uploadId:'';
- if(!/^media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.mp4$/i.test(key)||!uploadId||uploadId.length>2048)return reply({error:'Upload мэдээлэл буруу.'},400);
+ if(!/^media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov)$/i.test(key)||!uploadId||uploadId.length>2048)return reply({error:'Upload мэдээлэл буруу.'},400);
  if(b.action==='multipart-part'){
  if(!Number.isInteger(b.part)||b.part<1||b.part>10000)return reply({error:'Хэсгийн дугаар буруу.'},400);
  return reply({url:sign('PUT',key,900,{partNumber:String(b.part),uploadId})});
@@ -76,7 +77,7 @@ export async function POST(req:NextRequest){
  if(!['video','subtitle'].includes(b.kind)||typeof b.size!=='number'||!Number.isSafeInteger(b.size)||b.size<=0||b.size>(b.kind==='video'?4*1024**3:2*1024**2))return reply({error:'Файлын хэмжээ эсвэл төрөл тохирохгүй.'},400);
  if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId))return reply({error:'Кино сонгоно уу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
- const key='media/'+movie.data.id+'/'+randomUUID()+(b.kind==='video'?'.mp4':'.vtt');
+ const key='media/'+movie.data.id+'/'+randomUUID()+(b.kind==='video'?(b.format==='mov'?'.mov':'.mp4'):'.vtt');
  const url=sign('PUT',key,900);
  const origin='https://pinkverse-webtoon.vercel.app';
  try{
@@ -96,7 +97,7 @@ export async function POST(req:NextRequest){
  const member=await db.from('fm_memberships').select('expires_at').eq('user_id',user.id).gt('expires_at',new Date().toISOString()).maybeSingle();
  if(!movie.data||!episode.published||!member.data)return reply({error:'Хүчинтэй VIP эрх шаардлагатай.'},403);
  }
- const valid=(v:unknown)=>typeof v==='string'&&v.startsWith('media/'+episode.movie_id+'/')&&/^media\/[0-9a-f-]+\/[0-9a-f-]+\.(mp4|vtt)$/i.test(v);
+ const valid=(v:unknown)=>typeof v==='string'&&v.startsWith('media/'+episode.movie_id+'/')&&/^media\/[0-9a-f-]+\/[0-9a-f-]+\.(mp4|mov|vtt)$/i.test(v);
  if(!valid(episode.video_path))return reply({error:'Видео файл тохируулаагүй.'},404);
  return reply({video:sign('GET',episode.video_path,7200),subtitle:valid(episode.subtitle_path)?sign('GET',episode.subtitle_path,7200):null});
  }
