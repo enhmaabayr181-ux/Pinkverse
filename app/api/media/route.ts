@@ -4,13 +4,13 @@ import {createHmac,createHash,randomUUID} from 'node:crypto';
 export const runtime='nodejs';
 const enc=(s:string)=>encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 const h=(k:Buffer|string,s:string)=>createHmac('sha256',k).update(s).digest();
-function sign(method:string,key:string,seconds:number){
+function sign(method:string,key:string,seconds:number,extra:Record<string,string>={}){
  const endpoint=new URL(process.env.R2_ENDPOINT?.trim()||'https://'+process.env.R2_ACCOUNT_ID?.trim()+'.r2.cloudflarestorage.com');
  const access=process.env.R2_ACCESS_KEY_ID?.trim(),secret=process.env.R2_SECRET_ACCESS_KEY?.trim(),bucket=process.env.R2_BUCKET_NAME?.trim();
  if(!access||!secret||!bucket||endpoint.protocol!=='https:'||!endpoint.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('R2 configuration missing');
  const date=new Date().toISOString().replace(/[:-]|\.\d{3}/g,''),day=date.slice(0,8),scope=day+'/auto/s3/aws4_request';
  const path='/'+enc(bucket)+'/'+key.split('/').map(enc).join('/');
- const q=Object.entries({'X-Amz-Algorithm':'AWS4-HMAC-SHA256','X-Amz-Credential':access+'/'+scope,'X-Amz-Date':date,'X-Amz-Expires':String(seconds),'X-Amz-SignedHeaders':'host'}).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>enc(k)+'='+enc(v)).join('&');
+ const q=Object.entries({'X-Amz-Algorithm':'AWS4-HMAC-SHA256','X-Amz-Credential':access+'/'+scope,'X-Amz-Date':date,'X-Amz-Expires':String(seconds),'X-Amz-SignedHeaders':'host',...extra}).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>enc(k)+'='+enc(v)).join('&');
  const canonical=[method,path,q,'host:'+endpoint.host+'\n','host','UNSIGNED-PAYLOAD'].join('\n');
  const input=['AWS4-HMAC-SHA256',date,scope,createHash('sha256').update(canonical).digest('hex')].join('\n');
  const signature=h(h(h(h('AWS4'+secret,day),'auto'),'s3'),'aws4_request');
@@ -25,6 +25,34 @@ export async function POST(req:NextRequest){
  const {data:{user},error}=await db.auth.getUser(token);if(error||!user)return reply({error:'Нэвтрэх эрх хүчингүй.'},401);
  const admin=await db.from('fm_admins').select('user_id').eq('user_id',user.id).maybeSingle();
  const b=await req.json();
+ if(['multipart-init','multipart-part','multipart-complete','multipart-abort'].includes(b.action)){
+ if(!admin.data)return reply({error:'Админ эрх шаардлагатай.'},403);
+ if(b.action==='multipart-init'){
+ if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId)||!Number.isSafeInteger(b.size)||b.size<=0||b.size>4*1024**3)return reply({error:'Видео мэдээлэл буруу.'},400);
+ const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
+ const key='media/'+movie.data.id+'/'+randomUUID()+'.mp4';
+ const response=await fetch(sign('POST',key,300,{uploads:''}),{method:'POST',headers:{'Content-Type':'video/mp4'},signal:AbortSignal.timeout(20000)});
+ const xml=await response.text();const uploadId=xml.match(/<UploadId>([^<]+)<\/UploadId>/)?.[1];
+ if(!response.ok||!uploadId)return reply({error:'R2 multipart эхлүүлэх алдаа: HTTP '+response.status+' '+(xml.match(/<Code>([^<]+)<\/Code>/)?.[1]||'')},502);
+ return reply({key,uploadId,partSize:8*1024*1024});
+ }
+ const key=typeof b.key==='string'?b.key:'',uploadId=typeof b.uploadId==='string'?b.uploadId:'';
+ if(!/^media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.mp4$/i.test(key)||!uploadId||uploadId.length>2048)return reply({error:'Upload мэдээлэл буруу.'},400);
+ if(b.action==='multipart-part'){
+ if(!Number.isInteger(b.part)||b.part<1||b.part>10000)return reply({error:'Хэсгийн дугаар буруу.'},400);
+ return reply({url:sign('PUT',key,900,{partNumber:String(b.part),uploadId})});
+ }
+ if(b.action==='multipart-abort'){
+ const response=await fetch(sign('DELETE',key,300,{uploadId}),{method:'DELETE',signal:AbortSignal.timeout(20000)});return reply({ok:response.ok},response.ok?200:502);
+ }
+ const parts=b.parts;
+ if(!Array.isArray(parts)||!parts.length||parts.length>10000||parts.some((p:{part:number;etag:string},i:number)=>!p||p.part!==i+1||typeof p.etag!=='string'||!/^"?[a-f0-9]{32}"?$/i.test(p.etag)))return reply({error:'Хэсгийн баталгаажуулалт буруу.'},400);
+ const xml='<CompleteMultipartUpload>'+parts.map((p:{part:number;etag:string})=>'<Part><PartNumber>'+p.part+'</PartNumber><ETag>"'+p.etag.replace(/"/g,'')+'"</ETag></Part>').join('')+'</CompleteMultipartUpload>';
+ const response=await fetch(sign('POST',key,300,{uploadId}),{method:'POST',headers:{'Content-Type':'application/xml'},body:xml,signal:AbortSignal.timeout(45000)});
+ const result=await response.text();if(!response.ok||/<Error[ >]/.test(result)||!result.includes('CompleteMultipartUploadResult'))return reply({error:'R2 нэгтгэх алдаа: HTTP '+response.status+' '+(result.match(/<Code>([^<]+)<\/Code>/)?.[1]||'')},502);
+ return reply({key});
+ }
+
  if(b.action==='upload'){
  if(!admin.data)return reply({error:'Админ эрх шаардлагатай.'},403);
  if(!['video','subtitle'].includes(b.kind)||typeof b.size!=='number'||!Number.isSafeInteger(b.size)||b.size<=0||b.size>(b.kind==='video'?4*1024**3:2*1024**2))return reply({error:'Файлын хэмжээ эсвэл төрөл тохирохгүй.'},400);
