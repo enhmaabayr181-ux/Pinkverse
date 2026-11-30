@@ -42,7 +42,20 @@ async function uploadMedia(){
  watchdog=setInterval(()=>{if(Date.now()-last>90000)xhr.abort()},5000);try{xhr.send(file)}catch(e){finish(e instanceof Error?e:Error('Файл дамжуулж чадсангүй.'))}
  });return data.key as string;
  }
- M('Видео байршуулж байна…');const video_path=await put(video,'video');M('Хадмал хадгалж байна…');const subtitle_path=subFile?await put(subFile,'subtitle'):null;
+ async function multipart(file:File){
+ async function api(body:Record<string,unknown>){const current=(await db!.auth.getSession()).data.session;if(!current)throw Error('Дахин нэвтэрнэ үү.');const res=await fetch('/api/media',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+current.access_token},body:JSON.stringify(body),signal:AbortSignal.timeout(65000)});const data=await res.json().catch(()=>null);if(!res.ok||!data)throw Error(data?.error||'R2 API HTTP '+res.status);return data;}
+ M('R2 multipart холболт үүсгэж байна…');const init=await api({action:'multipart-init',movieId,size:file.size});
+ const key:string=init.key,uploadId:string=init.uploadId,partSize:number=init.partSize;
+ if(!key||!uploadId||!Number.isSafeInteger(partSize)||partSize<5*1048576)throw Error('R2 upload мэдээлэл буруу.');
+ const count=Math.ceil(file.size/partSize),parts:{part:number;etag:string}[]=[],loaded=Array<number>(count).fill(0);let next=0,failed=false;
+ const start=Date.now();
+ function display(){const total=loaded.reduce((a,b)=>a+b,0),percent=Math.min(99,Math.floor(total/file.size*100));setProgress(percent);M('Видео: '+percent+'% · '+(total/1048576).toFixed(1)+' / '+(file.size/1048576).toFixed(1)+' MiB · '+(total/1048576/Math.max(1,(Date.now()-start)/1000)).toFixed(1)+' MiB/s');}
+ async function worker(){while(!failed&&next<count){const i=next++,part=i+1,blob=file.slice(i*partSize,Math.min(file.size,(i+1)*partSize));let success=false;
+ for(let attempt=0;attempt<3&&!failed;attempt++){try{loaded[i]=0;display();const signed=await api({action:'multipart-part',key,uploadId,part});const etag=await new Promise<string>((resolve,reject)=>{const xhr=new XMLHttpRequest();let last=Date.now();let watchdog:ReturnType<typeof setInterval>;const finish=(error?:Error,value?:string)=>{clearInterval(watchdog);if(error)reject(error);else resolve(value!)};xhr.upload.onprogress=e=>{last=Date.now();loaded[i]=Math.min(blob.size,e.loaded);display()};xhr.onload=()=>{const tag=xhr.getResponseHeader('ETag');if(xhr.status>=200&&xhr.status<300&&tag)finish(undefined,tag);else finish(Error('R2 хэсэг '+part+': HTTP '+xhr.status+' / ETag '+(tag?'OK':'байхгүй')))};xhr.onerror=()=>finish(Error('R2 сүлжээ/CORS алдаа, хэсэг '+part));xhr.onabort=()=>finish(Error('Хэсэг '+part+' хугацаа хэтэрсэн'));xhr.open('PUT',signed.url);xhr.setRequestHeader('Content-Type','video/mp4');watchdog=setInterval(()=>{if(Date.now()-last>90000)xhr.abort()},5000);try{xhr.send(blob)}catch{finish(Error('Файл дамжуулах алдаа'))}});parts[i]={part,etag};loaded[i]=blob.size;display();success=true;break;}catch(e){if(attempt===2){failed=true;throw e;}await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}}
+ if(!success)return;}}
+ try{const results=await Promise.allSettled(Array.from({length:Math.min(3,count)},()=>worker()));const error=results.find(x=>x.status==='rejected');if(error?.status==='rejected')throw error.reason;if(parts.filter(Boolean).length!==count)throw Error('Бүх хэсэг дамжаагүй.');M('R2 дээр бүтэн MP4 файл нэгтгэж байна…');await api({action:'multipart-complete',key,uploadId,parts});setProgress(100);return key;}catch(e){try{await api({action:'multipart-abort',key,uploadId})}catch{}throw e;}
+ }
+ M('Видео байршуулж байна…');const video_path=video.size>50*1024*1024?await multipart(video):await put(video,'video');M('Хадмал хадгалж байна…');const subtitle_path=subFile?await put(subFile,'subtitle'):null;
  const result=await db.from('fm_episodes').insert({movie_id:movieId,episode_number:episode,title:episodeTitle.trim()||'Анги '+episode,video_path,subtitle_path,published:publish}).select('id').single();if(result.error)throw result.error;
  M('Видео болон ангийн мэдээлэл хадгалагдлаа.');setVideo(null);setSubtitle(null);setProgress(100);setEpisodeTitle('');await loadEpisodes();
  }catch(e){M(e instanceof Error?e.message:String((e as {message?:string})?.message||'Хадгалалтын алдаа.'));}finally{U(false)}
