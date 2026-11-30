@@ -5,8 +5,8 @@ export const runtime='nodejs';
 const enc=(s:string)=>encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 const h=(k:Buffer|string,s:string)=>createHmac('sha256',k).update(s).digest();
 function sign(method:string,key:string,seconds:number){
- const endpoint=new URL(process.env.R2_ENDPOINT||'https://'+process.env.R2_ACCOUNT_ID+'.r2.cloudflarestorage.com');
- const access=process.env.R2_ACCESS_KEY_ID,secret=process.env.R2_SECRET_ACCESS_KEY,bucket=process.env.R2_BUCKET_NAME;
+ const endpoint=new URL(process.env.R2_ENDPOINT?.trim()||'https://'+process.env.R2_ACCOUNT_ID?.trim()+'.r2.cloudflarestorage.com');
+ const access=process.env.R2_ACCESS_KEY_ID?.trim(),secret=process.env.R2_SECRET_ACCESS_KEY?.trim(),bucket=process.env.R2_BUCKET_NAME?.trim();
  if(!access||!secret||!bucket||endpoint.protocol!=='https:'||!endpoint.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('R2 configuration missing');
  const date=new Date().toISOString().replace(/[:-]|\.\d{3}/g,''),day=date.slice(0,8),scope=day+'/auto/s3/aws4_request';
  const path='/'+enc(bucket)+'/'+key.split('/').map(enc).join('/');
@@ -31,7 +31,15 @@ export async function POST(req:NextRequest){
  if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId))return reply({error:'Кино сонгоно уу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
  const key='media/'+movie.data.id+'/'+randomUUID()+(b.kind==='video'?'.mp4':'.vtt');
- return reply({key,url:sign('PUT',key,900)});
+ const url=sign('PUT',key,900);
+ const origin='https://pinkverse-webtoon.vercel.app';
+ try{
+ const check=await fetch(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'PUT','Access-Control-Request-Headers':'content-type'},signal:AbortSignal.timeout(10000),redirect:'manual'});
+ const allowed=check.headers.get('access-control-allow-origin');
+ const methods=check.headers.get('access-control-allow-methods')||'';
+ if(!check.ok||(allowed!==origin&&allowed!=='*')||!methods.toUpperCase().split(',').some(m=>m.trim()==='PUT'))return reply({error:'R2 CORS шалгалт: HTTP '+check.status+'; origin '+(allowed===origin?'зөв':'зөвшөөрөгдөөгүй')+'. Bucket болон endpoint тохиргоог шалгана уу.'},502);
+ }catch{return reply({error:'Vercel серверээс R2 endpoint рүү холбогдож чадсангүй. R2_ENDPOINT болон bucket бүсийг шалгана уу.'},502)}
+ return reply({key,url});
  }
  if(b.action==='play'){
  const ep=await db.from('fm_episodes').select('video_path,subtitle_path,movie_id,published').eq('id',b.episodeId).maybeSingle();
