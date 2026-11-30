@@ -35,15 +35,16 @@ export async function POST(req:NextRequest){
  }
  if(b.action==='play'){
  const ep=await db.from('fm_episodes').select('video_path,subtitle_path,movie_id,published').eq('id',b.episodeId).maybeSingle();
- if(!ep.data)return reply({error:'Анги олдсонгүй.'},404);
+ const episode=ep.data;
+ if(!episode)return reply({error:'Анги олдсонгүй.'},404);
  if(!admin.data){
- const movie=await db.from('fm_movies').select('id').eq('id',ep.data.movie_id).eq('published',true).maybeSingle();
+ const movie=await db.from('fm_movies').select('id').eq('id',episode.movie_id).eq('published',true).maybeSingle();
  const member=await db.from('fm_memberships').select('expires_at').eq('user_id',user.id).gt('expires_at',new Date().toISOString()).maybeSingle();
- if(!movie.data||!ep.data.published||!member.data)return reply({error:'Хүчинтэй VIP эрх шаардлагатай.'},403);
+ if(!movie.data||!episode.published||!member.data)return reply({error:'Хүчинтэй VIP эрх шаардлагатай.'},403);
  }
- const valid=(v:unknown)=>typeof v==='string'&&v.startsWith('media/'+ep.data.movie_id+'/')&&/^media\/[0-9a-f-]+\/[0-9a-f-]+\.(mp4|vtt)$/i.test(v);
- if(!valid(ep.data.video_path))return reply({error:'Видео файл тохируулаагүй.'},404);
- return reply({video:sign('GET',ep.data.video_path,7200),subtitle:valid(ep.data.subtitle_path)?sign('GET',ep.data.subtitle_path,7200):null});
+ const valid=(v:unknown)=>typeof v==='string'&&v.startsWith('media/'+episode.movie_id+'/')&&/^media\/[0-9a-f-]+\/[0-9a-f-]+\.(mp4|vtt)$/i.test(v);
+ if(!valid(episode.video_path))return reply({error:'Видео файл тохируулаагүй.'},404);
+ return reply({video:sign('GET',episode.video_path,7200),subtitle:valid(episode.subtitle_path)?sign('GET',episode.subtitle_path,7200):null});
  }
  return reply({error:'Үйлдэл буруу.'},400);
  }catch{return reply({error:'Медиа холболтын алдаа. R2 тохиргоог шалгана уу.'},500)}
