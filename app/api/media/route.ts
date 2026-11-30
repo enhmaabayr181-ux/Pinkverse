@@ -16,6 +16,24 @@ function sign(method:string,key:string,seconds:number,extra:Record<string,string
  const signature=h(h(h(h('AWS4'+secret,day),'auto'),'s3'),'aws4_request');
  return endpoint.origin+path+'?'+q+'&X-Amz-Signature='+createHmac('sha256',signature).update(input).digest('hex');
 }
+async function signedRequest(method:string,key:string,query:Record<string,string>,body?:string,contentType?:string){
+ const endpoint=new URL(process.env.R2_ENDPOINT?.trim()||'https://'+process.env.R2_ACCOUNT_ID?.trim()+'.r2.cloudflarestorage.com');
+ const access=process.env.R2_ACCESS_KEY_ID?.trim(),secret=process.env.R2_SECRET_ACCESS_KEY?.trim(),bucket=process.env.R2_BUCKET_NAME?.trim();
+ if(!access||!secret||!bucket||endpoint.protocol!=='https:'||!endpoint.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('R2 configuration missing');
+ const date=new Date().toISOString().replace(/[:-]|\.\d{3}/g,''),day=date.slice(0,8),scope=day+'/auto/s3/aws4_request';
+ const path='/'+enc(bucket)+'/'+key.split('/').map(enc).join('/');
+ const q=Object.entries(query).map(([k,v])=>[enc(k),enc(v)]).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>k+'='+v).join('&');
+ const hash=createHash('sha256').update(body||'').digest('hex');
+ const headers:Record<string,string>={host:endpoint.host,'x-amz-content-sha256':hash,'x-amz-date':date};
+ if(contentType)headers['content-type']=contentType;
+ const names=Object.keys(headers).sort(),signed=names.join(';'),canonicalHeaders=names.map(k=>k+':'+headers[k]+'\n').join('');
+ const canonical=[method,path,q,canonicalHeaders,signed,hash].join('\n');
+ const input=['AWS4-HMAC-SHA256',date,scope,createHash('sha256').update(canonical).digest('hex')].join('\n');
+ const signingKey=h(h(h(h('AWS4'+secret,day),'auto'),'s3'),'aws4_request');
+ headers.Authorization='AWS4-HMAC-SHA256 Credential='+access+'/'+scope+', SignedHeaders='+signed+', Signature='+createHmac('sha256',signingKey).update(input).digest('hex');
+ delete headers.host;
+ return fetch(endpoint.origin+path+(q?'?'+q:''),{method,headers,body,signal:AbortSignal.timeout(45000),redirect:'manual'});
+}
 export async function POST(req:NextRequest){
  const reply=(data:object,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});
  try{
@@ -31,7 +49,7 @@ export async function POST(req:NextRequest){
  if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId)||!Number.isSafeInteger(b.size)||b.size<=0||b.size>4*1024**3)return reply({error:'Видео мэдээлэл буруу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
  const key='media/'+movie.data.id+'/'+randomUUID()+'.mp4';
- const response=await fetch(sign('POST',key,300,{uploads:''}),{method:'POST',headers:{'Content-Type':'video/mp4'},signal:AbortSignal.timeout(20000)});
+ const response=await signedRequest('POST',key,{uploads:''},undefined,'video/mp4');
  const xml=await response.text();const uploadId=xml.match(/<UploadId>([^<]+)<\/UploadId>/)?.[1];
  if(!response.ok||!uploadId)return reply({error:'R2 multipart эхлүүлэх алдаа: HTTP '+response.status+' '+(xml.match(/<Code>([^<]+)<\/Code>/)?.[1]||'')},502);
  return reply({key,uploadId,partSize:8*1024*1024});
@@ -43,12 +61,12 @@ export async function POST(req:NextRequest){
  return reply({url:sign('PUT',key,900,{partNumber:String(b.part),uploadId})});
  }
  if(b.action==='multipart-abort'){
- const response=await fetch(sign('DELETE',key,300,{uploadId}),{method:'DELETE',signal:AbortSignal.timeout(20000)});return reply({ok:response.ok},response.ok?200:502);
+ const response=await signedRequest('DELETE',key,{uploadId});return reply({ok:response.ok},response.ok?200:502);
  }
  const parts=b.parts;
  if(!Array.isArray(parts)||!parts.length||parts.length>10000||parts.some((p:{part:number;etag:string},i:number)=>!p||p.part!==i+1||typeof p.etag!=='string'||!/^"?[a-f0-9]{32}"?$/i.test(p.etag)))return reply({error:'Хэсгийн баталгаажуулалт буруу.'},400);
  const xml='<CompleteMultipartUpload>'+parts.map((p:{part:number;etag:string})=>'<Part><PartNumber>'+p.part+'</PartNumber><ETag>"'+p.etag.replace(/"/g,'')+'"</ETag></Part>').join('')+'</CompleteMultipartUpload>';
- const response=await fetch(sign('POST',key,300,{uploadId}),{method:'POST',headers:{'Content-Type':'application/xml'},body:xml,signal:AbortSignal.timeout(45000)});
+ const response=await signedRequest('POST',key,{uploadId},xml,'application/xml');
  const result=await response.text();if(!response.ok||/<Error[ >]/.test(result)||!result.includes('CompleteMultipartUploadResult'))return reply({error:'R2 нэгтгэх алдаа: HTTP '+response.status+' '+(result.match(/<Code>([^<]+)<\/Code>/)?.[1]||'')},502);
  return reply({key});
  }
