@@ -46,7 +46,7 @@ export async function POST(req:NextRequest){
  if(['multipart-init','multipart-part','multipart-complete','multipart-abort'].includes(b.action)){
  if(!admin.data)return reply({error:'Админ эрх шаардлагатай.'},403);
  if(b.action==='multipart-init'){
- if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId)||!Number.isSafeInteger(b.size)||b.size<=0||b.size>4*1024**3)return reply({error:'Видео мэдээлэл буруу.'},400);
+ if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId)||!Number.isSafeInteger(b.size)||b.size<=0||b.size>10*1024**3)return reply({error:'Видео мэдээлэл буруу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
  const ext=b.format==='mov'?'mov':'mp4';
  const key='media/'+movie.data.id+'/'+randomUUID()+'.'+ext;
@@ -74,7 +74,7 @@ export async function POST(req:NextRequest){
 
  if(b.action==='upload'){
  if(!admin.data)return reply({error:'Админ эрх шаардлагатай.'},403);
- if(!['video','subtitle'].includes(b.kind)||typeof b.size!=='number'||!Number.isSafeInteger(b.size)||b.size<=0||b.size>(b.kind==='video'?4*1024**3:2*1024**2))return reply({error:'Файлын хэмжээ эсвэл төрөл тохирохгүй.'},400);
+ if(!['video','subtitle'].includes(b.kind)||typeof b.size!=='number'||!Number.isSafeInteger(b.size)||b.size<=0||b.size>(b.kind==='video'?10*1024**3:2*1024**2))return reply({error:'Файлын хэмжээ эсвэл төрөл тохирохгүй.'},400);
  if(typeof b.movieId!=='string'||!/^[0-9a-f-]{36}$/i.test(b.movieId))return reply({error:'Кино сонгоно уу.'},400);
  const movie=await db.from('fm_movies').select('id').eq('id',b.movieId).maybeSingle();if(!movie.data)return reply({error:'Кино олдсонгүй.'},404);
  const key='media/'+movie.data.id+'/'+randomUUID()+(b.kind==='video'?(b.format==='mov'?'.mov':'.mp4'):'.vtt');
