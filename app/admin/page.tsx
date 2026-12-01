@@ -22,7 +22,7 @@ async function uploadMedia(){
  const session=(await db.auth.getSession()).data.session;if(!session)throw Error('Дахин нэвтэрнэ үү.');
  const format=/\.mov$/i.test(video.name)||video.type==='video/quicktime'?'mov':'mp4';
  if(!/\.(mp4|mov)$/i.test(video.name)&&!['video/mp4','video/quicktime'].includes(video.type))throw Error('MP4 эсвэл MOV видео сонгоно уу.');
- if(video.size<=0||video.size>4*1024**3)throw Error('Видео 4 GiB-аас ихгүй байх ёстой.');
+ if(video.size<=0||video.size>10*1024**3)throw Error('Видео 10 GiB-аас ихгүй байх ёстой.');
  const videoMime=format==='mov'?'video/quicktime':'video/mp4';
  if(!Number.isSafeInteger(episode)||episode<1)throw Error('Ангийн дугаар буруу.');
  const existing=await db.from('fm_episodes').select('id').eq('movie_id',movieId).eq('episode_number',episode).maybeSingle();
