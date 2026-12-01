@@ -1,0 +1,3 @@
+export const movieGenres=['Хайр дурлал','Драм','Уран зөгнөл','Өшөө авалт','Түүхэн','Тулаант','Адал явдал','Инээдэм','Нууцлаг','Гэмт хэрэг','Триллер','Аймшиг','Шинжлэх ухааны уран зөгнөл','Гэр бүл','Сургуулийн амьдрал','Эмнэлгийн','Шүүхийн','Цаг хугацаагаар аялах','Дахин төрөлт','Ордны тэмцэл','Баримтат','Анимэйшн'];
+export function splitGenres(value:string|null|undefined){return [...new Set((value||'').split(/[,，·|;]/).map(x=>x.trim()).filter(Boolean).map(x=>x==='Романтик'?'Хайр дурлал':x))];}
+export function hasGenre(value:string|null|undefined,genre:string){return splitGenres(value).includes(genre==='Романтик'?'Хайр дурлал':genre);}
