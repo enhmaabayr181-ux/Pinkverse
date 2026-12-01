@@ -1,0 +1,2 @@
+import type {MetadataRoute} from 'next';
+export default function manifest():MetadataRoute.Manifest{return {name:'Future Movie',short_name:'Future Movie',description:'Кино, олон ангит цувралын Монгол платформ',start_url:'/',scope:'/',display:'standalone',background_color:'#210c30',theme_color:'#210c30',icons:[{src:'/fm-icon?size=192',sizes:'192x192',type:'image/png',purpose:'any'},{src:'/fm-icon?size=512',sizes:'512x512',type:'image/png',purpose:'any'}]};}
