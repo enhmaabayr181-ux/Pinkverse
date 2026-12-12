@@ -99,7 +99,17 @@ export async function POST(req:NextRequest){
  }
  const valid=(v:unknown)=>typeof v==='string'&&v.startsWith('media/'+episode.movie_id+'/')&&/^media\/[0-9a-f-]+\/[0-9a-f-]+\.(mp4|mov|vtt)$/i.test(v);
  if(!valid(episode.video_path))return reply({error:'Видео файл тохируулаагүй.'},404);
- return reply({video:sign('GET',episode.video_path,7200),subtitle:valid(episode.subtitle_path)?sign('GET',episode.subtitle_path,7200):null});
+ const video=sign('GET',episode.video_path,7200);
+ if(b.diagnose===true){
+  if(!admin.data)return reply({error:'Админ эрх шаардлагатай.'},403);
+  try{
+   const check=await fetch(video,{headers:{Range:'bytes=0-0',Origin:req.nextUrl.origin},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(12000)});
+   const result={status:check.status,contentType:check.headers.get('content-type'),contentRange:check.headers.get('content-range'),length:check.headers.get('content-length'),cors:check.headers.get('access-control-allow-origin')===req.nextUrl.origin||check.headers.get('access-control-allow-origin')==='*'};
+   await check.body?.cancel().catch(()=>{});
+   return reply({diagnostic:result});
+  }catch{return reply({error:'R2 файл шалгахад холболт тасарсан эсвэл хугацаа хэтэрсэн.'},502);}
+ }
+ return reply({video,subtitle:valid(episode.subtitle_path)?sign('GET',episode.subtitle_path,7200):null,canDiagnose:!!admin.data});
  }
  return reply({error:'Үйлдэл буруу.'},400);
  }catch{return reply({error:'Медиа холболтын алдаа. R2 тохиргоог шалгана уу.'},500)}
